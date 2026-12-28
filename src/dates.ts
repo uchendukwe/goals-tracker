@@ -10,12 +10,16 @@ export const startOfToday = () => {
   return today;
 };
 
-/** Today in the user's own time zone, as yyyy-MM-dd. */
-export const todayValue = () => {
-  const today = new Date();
+/** The date that many days from today in the user's own time zone, as yyyy-MM-dd. */
+export const dateFromToday = (days: number) => {
+  const date = startOfToday();
+  date.setDate(date.getDate() + days);
   const pad = (n: number) => String(n).padStart(2, '0');
-  return `${today.getFullYear()}-${pad(today.getMonth() + 1)}-${pad(today.getDate())}`;
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 };
+
+/** Today in the user's own time zone, as yyyy-MM-dd. */
+export const todayValue = () => dateFromToday(0);
 
 /** Whole days from today to the date. Negative when it has passed. */
 export const daysUntil = (value: string) =>

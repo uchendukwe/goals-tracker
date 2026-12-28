@@ -1,11 +1,11 @@
 export const categories = [
-  'Technology & Infrastructure',
-  'Product Development',
-  'Free MSME SaaS',
-  'Team Building',
   'Career',
-  'AI & Efficiency',
-  'Business Strategy',
-  'Spiritual & Social',
-  'Personal & Family'
+  'Health & Fitness',
+  'Finance',
+  'Learning',
+  'Family & Relationships',
+  'Personal Growth',
+  'Home',
+  'Hobbies & Travel',
+  'Other'
 ];

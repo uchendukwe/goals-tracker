@@ -8,7 +8,7 @@ import AuthScreen from './AuthScreen';
 import { categories } from './categories';
 import { parseDate, todayValue, daysUntil } from './dates';
 import { GoalModal, TaskModal, WeightsModal } from './modals';
-import { starterGoals } from './starterGoals';
+import { createSampleGoal } from './sampleGoal';
 
 /** Shows the sign-in screen until there is a session, then the tracker. */
 const App = () => {
@@ -172,16 +172,23 @@ const GoalTracker2026 = ({ user, onSignOut }) => {
     setWeightsGoal(null);
   };
 
-  const addStarterGoals = () => run(async () => {
-    for (const { tasks, ...goalData } of starterGoals) {
-      let goal = await api.addGoal(goalData);
-      for (const task of tasks) {
-        goal = await api.addTask(goal.id, task);
-      }
-      const added = goal;
-      setGoals(current => [...current, added]);
+  const sampleGoal = createSampleGoal();
+
+  const addSampleGoal = () => run(async () => {
+    const { tasks, ...goalData } = sampleGoal;
+    let goal = await api.addGoal(goalData);
+    for (const task of tasks) {
+      goal = await api.addTask(goal.id, task);
     }
+    setGoals(current => [...current, goal]);
   });
+
+  // Goals can have a category that isn't in the list. Keep the selected one too, even when its last goal is gone.
+  const filterCategories = [...new Set([
+    ...categories,
+    ...goals.map(g => g.category),
+    selectedCategory
+  ])].filter(cat => cat && cat !== 'All');
 
   const filteredGoals = selectedCategory === 'All' 
     ? goals 
@@ -282,16 +289,38 @@ const GoalTracker2026 = ({ user, onSignOut }) => {
         {loading && <p className="mb-6 text-gray-600">Loading your goals...</p>}
 
         {!loading && !loadFailed && goals.length === 0 && (
-          <div className="mb-6 bg-white rounded-lg shadow p-6 text-center">
-            <p className="text-lg text-gray-900 mb-1">You have no goals yet.</p>
-            <p className="text-gray-600 mb-4">Add your first goal, or start with the three goals this app used to come with.</p>
-            <button
-              onClick={addStarterGoals}
-              disabled={busy}
-              className="bg-gray-200 text-gray-700 px-4 py-2 rounded-lg hover:bg-gray-300 transition-colors disabled:opacity-60"
-            >
-              {busy ? 'Adding goals...' : 'Add the three starter goals'}
-            </button>
+          <div className="mb-6 bg-white rounded-lg shadow p-6">
+            <h2 className="text-lg font-semibold text-gray-900 mb-1">You have no goals yet</h2>
+            <p className="text-gray-600 mb-4">
+              A goal is something you want to achieve by a date. Its tasks are the steps to get there, done once or on a schedule. Here is an example:
+            </p>
+            <div className="border border-dashed border-gray-300 rounded-lg p-4 mb-4">
+              <p className="font-semibold text-gray-900">{sampleGoal.title}</p>
+              <p className="text-sm text-gray-600 mb-3">
+                {sampleGoal.category} • {sampleGoal.priority} priority • Due {sampleGoal.dueDate}
+              </p>
+              <ul className="space-y-2">
+                {sampleGoal.tasks.map(task => (
+                  <li key={task.title} className="flex items-start gap-2 text-sm">
+                    <Circle className="w-4 h-4 text-gray-400 flex-shrink-0 mt-0.5" />
+                    <span className="text-gray-900">
+                      {task.title}
+                      <span className="text-gray-600"> • {task.frequency} • Due {task.dueDate}</span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                onClick={addSampleGoal}
+                disabled={busy}
+                className="bg-gray-200 text-gray-700 px-4 py-2 rounded-lg hover:bg-gray-300 transition-colors disabled:opacity-60"
+              >
+                {busy ? 'Adding sample goal...' : 'Add this sample goal'}
+              </button>
+              <p className="text-sm text-gray-600">You can edit or delete it later. To start your own, choose Add Goal.</p>
+            </div>
           </div>
         )}
 
@@ -436,7 +465,7 @@ const GoalTracker2026 = ({ user, onSignOut }) => {
                   className="w-full md:w-64 border border-gray-300 rounded-lg px-4 py-2 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                 >
                   <option value="All">All</option>
-                  {categories.map(cat => (
+                  {filterCategories.map(cat => (
                     <option key={cat} value={cat}>{cat}</option>
                   ))}
                 </select>
@@ -511,7 +540,7 @@ const GoalTracker2026 = ({ user, onSignOut }) => {
                   className="w-full md:w-64 border border-gray-300 rounded-lg px-4 py-2 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                 >
                   <option value="All">All</option>
-                  {categories.map(cat => (
+                  {filterCategories.map(cat => (
                     <option key={cat} value={cat}>{cat}</option>
                   ))}
                 </select>
