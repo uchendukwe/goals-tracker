@@ -1,62 +1,98 @@
-import React, { useState, useMemo, useCallback } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import { 
   Plus, Trash2, Calendar, CheckCircle, Circle, 
-  TrendingUp, Edit2, X, Bell, Clock 
+  TrendingUp, Edit2, Bell, Clock, LogOut, Percent 
 } from 'lucide-react';
+import { api, loadSession, saveSession, clearSession } from './api';
+import AuthScreen from './AuthScreen';
+import { categories } from './categories';
+import { parseDate, todayValue, daysUntil } from './dates';
+import { GoalModal, TaskModal, WeightsModal } from './modals';
+import { starterGoals } from './starterGoals';
+
+/** Shows the sign-in screen until there is a session, then the tracker. */
+const App = () => {
+  const [session, setSession] = useState(loadSession);
+  const [notice, setNotice] = useState('');
+
+  const signIn = (newSession) => {
+    saveSession(newSession);
+    setNotice('');
+    setSession(newSession);
+  };
+
+  const signOut = useCallback((message = '') => {
+    clearSession();
+    setNotice(message);
+    setSession(null);
+  }, []);
+
+  return session
+    ? <GoalTracker2026 key={session.user.id} user={session.user} onSignOut={signOut} />
+    : <AuthScreen onSignedIn={signIn} notice={notice} />;
+};
 
 /**
  * GoalTracker2026
  * A comprehensive productivity tool featuring recurring task management
- * and progress visualization.
+ * and progress visualization. Goals and tasks are stored by the GoalTracker API.
  */
-const GoalTracker2026 = () => {
+const GoalTracker2026 = ({ user, onSignOut }) => {
   const [activeTab, setActiveTab] = useState('overview');
-  const [goals, setGoals] = useState([
-    {
-      id: 1,
-      category: 'Technology & Infrastructure',
-      title: 'Cloud Technology & Deployment Infrastructure',
-      dueDate: '2026-12-31',
-      priority: 'High',
-      tasks: [
-        { id: 1, title: 'Collaborate with Joshua Obilor on cloud technology', dueDate: '2026-03-31', status: 'Not Started', frequency: 'One-time', lastCompleted: null },
-        { id: 2, title: 'Research and select VPS provider', dueDate: '2026-02-15', status: 'Not Started', frequency: 'One-time', lastCompleted: null },
-        { id: 3, title: 'Purchase VPS and set up base infrastructure', dueDate: '2026-03-01', status: 'Not Started', frequency: 'One-time', lastCompleted: null },
-      ]
-    },
-    {
-      id: 2,
-      category: 'Product Development',
-      title: 'Complete Paroji APIs',
-      dueDate: '2026-01-31',
-      priority: 'Critical',
-      tasks: [
-        { id: 1, title: 'Calculate outstanding APIs in Paroji', dueDate: '2026-01-07', status: 'Not Started', frequency: 'One-time', lastCompleted: null },
-        { id: 2, title: 'Complete Paroji API development', dueDate: '2026-01-31', status: 'Not Started', frequency: 'One-time', lastCompleted: null },
-      ]
-    },
-    {
-      id: 9,
-      category: 'Career',
-      title: 'Secure Better Job Opportunity',
-      dueDate: '2026-06-30',
-      priority: 'High',
-      tasks: [
-        { id: 1, title: 'Update resume and portfolio', dueDate: '2026-01-31', status: 'Not Started', frequency: 'One-time', lastCompleted: null },
-        { id: 2, title: 'Apply to target companies', dueDate: '2026-12-31', status: 'Not Started', frequency: 'Weekly', lastCompleted: null },
-        { id: 3, title: 'Network with industry professionals', dueDate: '2026-12-31', status: 'Not Started', frequency: 'Monthly', lastCompleted: null },
-      ]
-    },
-  ]);
+  const [goals, setGoals] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
 
   const [showGoalModal, setShowGoalModal] = useState(false);
   const [showTaskModal, setShowTaskModal] = useState(false);
   const [editingGoal, setEditingGoal] = useState(null);
   const [editingTask, setEditingTask] = useState(null);
   const [currentGoalId, setCurrentGoalId] = useState(null);
-
-  const categories = ['Technology & Infrastructure', 'Product Development', 'Free MSME SaaS', 'Team Building', 'Career', 'AI & Efficiency', 'Business Strategy', 'Spiritual & Social', 'Personal & Family'];
+  const [weightsGoal, setWeightsGoal] = useState(null);
   const [selectedCategory, setSelectedCategory] = useState('All');
+
+  // Rethrows, so that an open form can show the message and stay open.
+  const call = useCallback(async (action) => {
+    try {
+      return await action();
+    } catch (err) {
+      if (err.status === 401) onSignOut('Your session has ended. Sign in again.');
+      throw err;
+    }
+  }, [onSignOut]);
+
+  /** For buttons outside a form: shows the message at the top of the page. */
+  const run = async (action) => {
+    setBusy(true);
+    setError('');
+    try {
+      await call(action);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const loadGoals = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      setGoals(await call(api.listGoals));
+      setLoadFailed(false);
+    } catch (err) {
+      setError(err.message);
+      setLoadFailed(true);
+    } finally {
+      setLoading(false);
+    }
+  }, [call]);
+
+  useEffect(() => { loadGoals(); }, [loadGoals]);
+
+  const replaceGoal = (updated) => setGoals(current => current.map(g => g.id === updated.id ? updated : g));
 
   const getStatusColor = (status) => {
     switch (status) {
@@ -76,151 +112,76 @@ const GoalTracker2026 = () => {
     }
   };
 
-  const calculateProgress = (goal) => {
-    const total = goal.tasks.length;
-    const completed = goal.tasks.filter(t => t.status === 'Completed' && t.frequency === 'One-time').length;
-    return total === 0 ? 0 : Math.round((completed / total) * 100);
-  };
-
-  const calculateNextDueDate = (lastCompleted, frequency) => {
-    const date = new Date(lastCompleted);
-    switch (frequency) {
-      case 'Daily':
-        date.setDate(date.getDate() + 1);
-        break;
-      case 'Weekly':
-        date.setDate(date.getDate() + 7);
-        break;
-      case 'Monthly':
-        date.setMonth(date.getMonth() + 1);
-        break;
-      case 'Quarterly':
-        date.setMonth(date.getMonth() + 3);
-        break;
-      default:
-        return null;
-    }
-    return date.toISOString().split('T')[0];
-  };
-
+  /** A recurring task is due when it has never been done, or when its next due date has arrived. */
   const isTaskDue = (task) => {
     if (task.frequency === 'One-time') {
       return task.status !== 'Completed';
     }
-    
-    if (!task.lastCompleted) return true;
-    
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const lastDone = new Date(task.lastCompleted);
-    lastDone.setHours(0, 0, 0, 0);
-    
-    const daysSince = Math.floor((today - lastDone) / (1000 * 60 * 60 * 24));
-    
-    switch (task.frequency) {
-      case 'Daily': return daysSince >= 1;
-      case 'Weekly': return daysSince >= 7;
-      case 'Monthly': return daysSince >= 30;
-      case 'Quarterly': return daysSince >= 90;
-      default: return false;
-    }
+
+    return !task.lastCompleted || daysUntil(task.dueDate) <= 0;
   };
 
-  const updateTaskStatus = (goalId, taskId, newStatus) => {
-    setGoals(goals.map(goal => {
-      if (goal.id === goalId) {
-        return {
-          ...goal,
-          tasks: goal.tasks.map(task => {
-            if (task.id === taskId) {
-              const updatedTask = { ...task, status: newStatus };
-              
-              if (newStatus === 'Completed' && task.frequency !== 'One-time') {
-                const today = new Date().toISOString().split('T')[0];
-                updatedTask.lastCompleted = today;
-                const nextDue = calculateNextDueDate(today, task.frequency);
-                if (nextDue) {
-                  updatedTask.dueDate = nextDue;
-                }
-                updatedTask.status = 'Not Started';
-              }
-              
-              return updatedTask;
-            }
-            return task;
-          })
-        };
-      }
-      return goal;
-    }));
-  };
+  const updateTaskStatus = (goalId, taskId, newStatus) =>
+    run(async () => replaceGoal(await api.setTaskStatus(goalId, taskId, newStatus, todayValue())));
 
-  const addGoal = (goalData) => {
-    const newGoal = {
-      id: Math.max(...goals.map(g => g.id), 0) + 1,
-      ...goalData,
-      tasks: []
-    };
-    setGoals([...goals, newGoal]);
+  const closeGoalModal = () => {
     setShowGoalModal(false);
-  };
-
-  const updateGoal = (goalData) => {
-    setGoals(goals.map(g => g.id === editingGoal.id ? { ...g, ...goalData } : g));
     setEditingGoal(null);
-    setShowGoalModal(false);
+  };
+
+  const saveGoal = async (goalData) => {
+    if (editingGoal) {
+      replaceGoal(await call(() => api.updateGoal(editingGoal.id, goalData)));
+    } else {
+      const created = await call(() => api.addGoal(goalData));
+      setGoals(current => [created, ...current]);
+    }
+    closeGoalModal();
   };
 
   const deleteGoal = (goalId) => {
     if (window.confirm('Are you sure you want to delete this goal and all its tasks?')) {
-      setGoals(goals.filter(g => g.id !== goalId));
+      run(async () => {
+        await api.deleteGoal(goalId);
+        setGoals(current => current.filter(g => g.id !== goalId));
+      });
     }
   };
 
-  const addTask = (taskData) => {
-    setGoals(goals.map(goal => {
-      if (goal.id === currentGoalId) {
-        const newTask = {
-          id: Math.max(...goal.tasks.map(t => t.id), 0) + 1,
-          ...taskData,
-          status: 'Not Started',
-          lastCompleted: null
-        };
-        return { ...goal, tasks: [...goal.tasks, newTask] };
-      }
-      return goal;
-    }));
+  const closeTaskModal = () => {
     setShowTaskModal(false);
+    setEditingTask(null);
     setCurrentGoalId(null);
   };
 
-  const updateTask = (taskData) => {
-    setGoals(goals.map(goal => {
-      if (goal.id === currentGoalId) {
-        return {
-          ...goal,
-          tasks: goal.tasks.map(task =>
-            task.id === editingTask.id ? { ...task, ...taskData } : task
-          )
-        };
-      }
-      return goal;
-    }));
-    setEditingTask(null);
-    setShowTaskModal(false);
-    setCurrentGoalId(null);
+  const saveTask = async (taskData) => {
+    replaceGoal(await call(() => editingTask
+      ? api.updateTask(currentGoalId, editingTask.id, taskData)
+      : api.addTask(currentGoalId, taskData)));
+    closeTaskModal();
   };
 
   const deleteTask = (goalId, taskId) => {
     if (window.confirm('Are you sure you want to delete this task?')) {
-      setGoals(goals.map(goal => {
-        if (goal.id === goalId) {
-          return { ...goal, tasks: goal.tasks.filter(t => t.id !== taskId) };
-        }
-        return goal;
-      }));
+      run(async () => replaceGoal(await api.deleteTask(goalId, taskId)));
     }
   };
+
+  const saveWeights = async (weights) => {
+    replaceGoal(await call(() => api.setTaskWeights(weightsGoal.id, weights)));
+    setWeightsGoal(null);
+  };
+
+  const addStarterGoals = () => run(async () => {
+    for (const { tasks, ...goalData } of starterGoals) {
+      let goal = await api.addGoal(goalData);
+      for (const task of tasks) {
+        goal = await api.addTask(goal.id, task);
+      }
+      const added = goal;
+      setGoals(current => [...current, added]);
+    }
+  });
 
   const filteredGoals = selectedCategory === 'All' 
     ? goals 
@@ -231,9 +192,8 @@ const GoalTracker2026 = () => {
     const totalTasks = goals.reduce((sum, g) => sum + g.tasks.length, 0);
     const completedTasks = goals.reduce((sum, g) => 
       sum + g.tasks.filter(t => t.status === 'Completed' && t.frequency === 'One-time').length, 0);
-    const overallProgress = totalTasks === 0 ? 0 : Math.round((completedTasks / totalTasks) * 100);
     
-    return { totalGoals, totalTasks, completedTasks, overallProgress };
+    return { totalGoals, totalTasks, completedTasks };
   }, [goals]);
 
   const recurringReminders = useMemo(() => {
@@ -260,209 +220,29 @@ const GoalTracker2026 = () => {
   }, [goals]);
 
   const upcomingDeadlines = useMemo(() => {
-    const today = new Date();
-    const next30Days = new Date(today.getTime() + 30 * 24 * 60 * 60 * 1000);
-    
     const deadlines = [];
     goals.forEach(goal => {
       goal.tasks.forEach(task => {
-        if (task.status !== 'Completed' || task.frequency !== 'One-time') {
-          const taskDate = new Date(task.dueDate);
-          if (taskDate >= today && taskDate <= next30Days) {
-            deadlines.push({
-              goalTitle: goal.title,
-              taskTitle: task.title,
-              dueDate: task.dueDate,
-              frequency: task.frequency,
-              daysUntil: Math.ceil((taskDate - today) / (1000 * 60 * 60 * 24))
-            });
-          }
+        const days = daysUntil(task.dueDate);
+        if (task.status !== 'Completed' && days <= 30) {
+          deadlines.push({
+            goalTitle: goal.title,
+            taskTitle: task.title,
+            dueDate: task.dueDate,
+            frequency: task.frequency,
+            daysUntil: days
+          });
         }
       });
     });
     
-    return deadlines.sort((a, b) => new Date(a.dueDate) - new Date(b.dueDate)).slice(0, 10);
+    return deadlines.sort((a, b) => a.daysUntil - b.daysUntil);
   }, [goals]);
 
-  const GoalModal = () => {
-    const [formData, setFormData] = useState(editingGoal || {
-      title: '',
-      category: categories[0],
-      dueDate: '',
-      priority: 'Medium'
-    });
-
-    const handleSubmit = (e) => {
-      e.preventDefault();
-      if (editingGoal) {
-        updateGoal(formData);
-      } else {
-        addGoal(formData);
-      }
-    };
-
-    return (
-      <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
-        <div className="bg-white rounded-lg max-w-md w-full p-6">
-          <div className="flex items-center justify-between mb-4">
-            <h3 className="text-xl font-semibold">{editingGoal ? 'Edit Goal' : 'Add New Goal'}</h3>
-            <button onClick={() => { setShowGoalModal(false); setEditingGoal(null); }} className="text-gray-400 hover:text-gray-600">
-              <X className="w-5 h-5" />
-            </button>
-          </div>
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Goal Title</label>
-              <input
-                type="text"
-                value={formData.title}
-                onChange={(e) => setFormData({ ...formData, title: e.target.value })}
-                className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                required
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Category</label>
-              <select
-                value={formData.category}
-                onChange={(e) => setFormData({ ...formData, category: e.target.value })}
-                className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-              >
-                {categories.map(cat => (
-                  <option key={cat} value={cat}>{cat}</option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Due Date</label>
-              <input
-                type="date"
-                value={formData.dueDate}
-                onChange={(e) => setFormData({ ...formData, dueDate: e.target.value })}
-                className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                required
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Priority</label>
-              <select
-                value={formData.priority}
-                onChange={(e) => setFormData({ ...formData, priority: e.target.value })}
-                className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-              >
-                <option value="Critical">Critical</option>
-                <option value="High">High</option>
-                <option value="Medium">Medium</option>
-                <option value="Low">Low</option>
-              </select>
-            </div>
-            <div className="flex gap-3 pt-4">
-              <button
-                type="submit"
-                className="flex-1 bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition-colors"
-              >
-                {editingGoal ? 'Update Goal' : 'Add Goal'}
-              </button>
-              <button
-                type="button"
-                onClick={() => { setShowGoalModal(false); setEditingGoal(null); }}
-                className="flex-1 bg-gray-200 text-gray-700 px-4 py-2 rounded-lg hover:bg-gray-300 transition-colors"
-              >
-                Cancel
-              </button>
-            </div>
-          </form>
-        </div>
-      </div>
-    );
-  };
-
-  const TaskModal = () => {
-    const [formData, setFormData] = useState(editingTask || {
-      title: '',
-      dueDate: '',
-      frequency: 'One-time'
-    });
-
-    const handleSubmit = (e) => {
-      e.preventDefault();
-      if (editingTask) {
-        updateTask(formData);
-      } else {
-        addTask(formData);
-      }
-    };
-
-    return (
-      <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
-        <div className="bg-white rounded-lg max-w-md w-full p-6">
-          <div className="flex items-center justify-between mb-4">
-            <h3 className="text-xl font-semibold">{editingTask ? 'Edit Task' : 'Add New Task'}</h3>
-            <button onClick={() => { setShowTaskModal(false); setEditingTask(null); setCurrentGoalId(null); }} className="text-gray-400 hover:text-gray-600">
-              <X className="w-5 h-5" />
-            </button>
-          </div>
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Task Title</label>
-              <input
-                type="text"
-                value={formData.title}
-                onChange={(e) => setFormData({ ...formData, title: e.target.value })}
-                className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                required
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Due Date</label>
-              <input
-                type="date"
-                value={formData.dueDate}
-                onChange={(e) => setFormData({ ...formData, dueDate: e.target.value })}
-                className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                required
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Frequency</label>
-              <select
-                value={formData.frequency}
-                onChange={(e) => setFormData({ ...formData, frequency: e.target.value })}
-                className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-              >
-                <option value="One-time">One-time</option>
-                <option value="Daily">Daily</option>
-                <option value="Weekly">Weekly</option>
-                <option value="Monthly">Monthly</option>
-                <option value="Quarterly">Quarterly</option>
-              </select>
-            </div>
-            {formData.frequency !== 'One-time' && (
-              <div className="bg-blue-50 border border-blue-200 rounded-lg p-3">
-                <p className="text-sm text-blue-800">
-                  <strong>Recurring Task:</strong> When you mark this task complete, it will automatically reset with the next due date.
-                </p>
-              </div>
-            )}
-            <div className="flex gap-3 pt-4">
-              <button
-                type="submit"
-                className="flex-1 bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition-colors"
-              >
-                {editingTask ? 'Update Task' : 'Add Task'}
-              </button>
-              <button
-                type="button"
-                onClick={() => { setShowTaskModal(false); setEditingTask(null); setCurrentGoalId(null); }}
-                className="flex-1 bg-gray-200 text-gray-700 px-4 py-2 rounded-lg hover:bg-gray-300 transition-colors"
-              >
-                Cancel
-              </button>
-            </div>
-          </form>
-        </div>
-      </div>
-    );
+  const formatDaysUntil = (days) => {
+    if (days === 0) return 'Due today';
+    const count = Math.abs(days);
+    return `${count} ${count === 1 ? 'day' : 'days'} ${days < 0 ? 'overdue' : 'left'}`;
   };
 
   return (
@@ -473,14 +253,47 @@ const GoalTracker2026 = () => {
             <h1 className="text-4xl font-bold text-gray-900 mb-2">2026 Goal Tracker</h1>
             <p className="text-gray-600">Track your goals with recurring task reminders</p>
           </div>
-          <button
-            onClick={() => setShowGoalModal(true)}
-            className="flex items-center gap-2 bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition-colors"
-          >
-            <Plus className="w-5 h-5" />
-            Add Goal
-          </button>
+          <div className="flex items-center gap-3">
+            <span className="text-sm text-gray-600">{user.firstName} {user.lastName}</span>
+            <button
+              onClick={() => onSignOut()}
+              className="flex items-center gap-2 bg-gray-200 text-gray-700 px-4 py-2 rounded-lg hover:bg-gray-300 transition-colors"
+            >
+              <LogOut className="w-5 h-5" />
+              Sign out
+            </button>
+            <button
+              onClick={() => setShowGoalModal(true)}
+              className="flex items-center gap-2 bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition-colors"
+            >
+              <Plus className="w-5 h-5" />
+              Add Goal
+            </button>
+          </div>
         </div>
+
+        {error && (
+          <div role="alert" className="mb-6 flex items-center justify-between gap-4 bg-red-50 text-red-700 rounded-lg p-4">
+            <span>{error}</span>
+            {loadFailed && <button onClick={loadGoals} className="font-medium underline">Try again</button>}
+          </div>
+        )}
+
+        {loading && <p className="mb-6 text-gray-600">Loading your goals...</p>}
+
+        {!loading && !loadFailed && goals.length === 0 && (
+          <div className="mb-6 bg-white rounded-lg shadow p-6 text-center">
+            <p className="text-lg text-gray-900 mb-1">You have no goals yet.</p>
+            <p className="text-gray-600 mb-4">Add your first goal, or start with the three goals this app used to come with.</p>
+            <button
+              onClick={addStarterGoals}
+              disabled={busy}
+              className="bg-gray-200 text-gray-700 px-4 py-2 rounded-lg hover:bg-gray-300 transition-colors disabled:opacity-60"
+            >
+              {busy ? 'Adding goals...' : 'Add the three starter goals'}
+            </button>
+          </div>
+        )}
 
         {recurringReminders.length > 0 && (
           <div className="mb-6 bg-orange-50 border-l-4 border-orange-500 rounded-lg p-4">
@@ -499,14 +312,15 @@ const GoalTracker2026 = () => {
                           {reminder.goalTitle} • {reminder.frequency}
                           {reminder.lastCompleted && (
                             <span className="ml-2 text-gray-500">
-                              Last: {new Date(reminder.lastCompleted).toLocaleDateString()}
+                              Last: {parseDate(reminder.lastCompleted).toLocaleDateString()}
                             </span>
                           )}
                         </p>
                       </div>
                       <button
                         onClick={() => updateTaskStatus(reminder.goalId, reminder.taskId, 'Completed')}
-                        className="flex items-center gap-1 bg-green-600 text-white px-3 py-1.5 rounded-lg hover:bg-green-700 transition-colors text-sm ml-4"
+                        disabled={busy}
+                        className="disabled:opacity-60 flex items-center gap-1 bg-green-600 text-white px-3 py-1.5 rounded-lg hover:bg-green-700 transition-colors text-sm ml-4"
                       >
                         <CheckCircle className="w-4 h-4" />
                         Done
@@ -630,7 +444,7 @@ const GoalTracker2026 = () => {
 
               <div className="space-y-4">
                 {filteredGoals.map(goal => {
-                  const progress = calculateProgress(goal);
+                  const progress = goal.progressPercent;
                   return (
                     <div key={goal.id} className="border border-gray-200 rounded-lg p-6 hover:shadow-md transition-shadow">
                       <div className="flex items-start justify-between mb-4">
@@ -647,17 +461,20 @@ const GoalTracker2026 = () => {
                           <div className="text-right mr-4">
                             <div className="flex items-center gap-2 text-sm text-gray-600">
                               <Calendar className="w-4 h-4" />
-                              {goal.dueDate}
+                              {goal.dueDate || 'No due date'}
                             </div>
                           </div>
                           <button
                             onClick={() => { setEditingGoal(goal); setShowGoalModal(true); }}
+                            aria-label="Edit goal"
                             className="p-2 text-gray-600 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
                           >
                             <Edit2 className="w-4 h-4" />
                           </button>
                           <button
                             onClick={() => deleteGoal(goal.id)}
+                            disabled={busy}
+                            aria-label="Delete goal"
                             className="p-2 text-gray-600 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
                           >
                             <Trash2 className="w-4 h-4" />
@@ -712,7 +529,8 @@ const GoalTracker2026 = () => {
                           </span>
                         </div>
                         <div className="flex items-center gap-2">
-                          <span className="text-sm text-gray-600">Due: {goal.dueDate}</span>
+                          <span className="text-sm text-gray-600">{goal.progressPercent}% done</span>
+                          <span className="text-sm text-gray-600">Due: {goal.dueDate || 'No due date'}</span>
                           <button
                             onClick={() => { setCurrentGoalId(goal.id); setShowTaskModal(true); }}
                             className="flex items-center gap-1 text-sm bg-blue-600 text-white px-3 py-1 rounded-lg hover:bg-blue-700 transition-colors"
@@ -720,6 +538,15 @@ const GoalTracker2026 = () => {
                             <Plus className="w-4 h-4" />
                             Add Task
                           </button>
+                          {goal.tasks.length > 0 && (
+                            <button
+                              onClick={() => setWeightsGoal(goal)}
+                              className="flex items-center gap-1 text-sm bg-gray-200 text-gray-700 px-3 py-1 rounded-lg hover:bg-gray-300 transition-colors"
+                            >
+                              <Percent className="w-4 h-4" />
+                              Weights
+                            </button>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -733,6 +560,7 @@ const GoalTracker2026 = () => {
                               <th className="pb-2 font-medium">Due Date</th>
                               <th className="pb-2 font-medium">Frequency</th>
                               <th className="pb-2 font-medium">Last Done</th>
+                              <th className="pb-2 font-medium">Weight</th>
                               <th className="pb-2 font-medium">Status</th>
                               <th className="pb-2 font-medium">Actions</th>
                             </tr>
@@ -753,10 +581,13 @@ const GoalTracker2026 = () => {
                                   <td className="py-3 text-sm text-gray-600">{task.dueDate}</td>
                                   <td className="py-3 text-sm text-gray-600">{task.frequency}</td>
                                   <td className="py-3 text-sm text-gray-600">
-                                    {task.lastCompleted ? new Date(task.lastCompleted).toLocaleDateString() : 'Never'}
+                                    {task.lastCompleted ? parseDate(task.lastCompleted).toLocaleDateString() : 'Never'}
                                   </td>
+                                  <td className="py-3 text-sm text-gray-600">{task.weight}%</td>
                                   <td className="py-3">
                                     <select
+                                      aria-label={`Status of ${task.title}`}
+                                      disabled={busy}
                                       value={task.status}
                                       onChange={(e) => updateTaskStatus(goal.id, task.id, e.target.value)}
                                       className={`px-3 py-1 rounded-full text-xs font-medium border-0 ${getStatusColor(task.status)}`}
@@ -771,12 +602,15 @@ const GoalTracker2026 = () => {
                                     <div className="flex items-center gap-2">
                                       <button
                                         onClick={() => { setCurrentGoalId(goal.id); setEditingTask(task); setShowTaskModal(true); }}
+                                        aria-label="Edit task"
                                         className="p-1 text-gray-600 hover:text-blue-600 hover:bg-blue-50 rounded transition-colors"
                                       >
                                         <Edit2 className="w-4 h-4" />
                                       </button>
                                       <button
                                         onClick={() => deleteTask(goal.id, task.id)}
+                                        disabled={busy}
+                                        aria-label="Delete task"
                                         className="p-1 text-gray-600 hover:text-red-600 hover:bg-red-50 rounded transition-colors"
                                       >
                                         <Trash2 className="w-4 h-4" />
@@ -822,13 +656,14 @@ const GoalTracker2026 = () => {
                         <p className="text-sm text-gray-600">{reminder.goalTitle}</p>
                         {reminder.lastCompleted && (
                           <p className="text-xs text-gray-500 mt-1">
-                            Last done: {new Date(reminder.lastCompleted).toLocaleDateString()}
+                            Last done: {parseDate(reminder.lastCompleted).toLocaleDateString()}
                           </p>
                         )}
                       </div>
                       <button
                         onClick={() => updateTaskStatus(reminder.goalId, reminder.taskId, 'Completed')}
-                        className="flex items-center gap-2 bg-green-600 text-white px-4 py-2 rounded-lg hover:bg-green-700 transition-colors ml-4"
+                        disabled={busy}
+                        className="disabled:opacity-60 flex items-center gap-2 bg-green-600 text-white px-4 py-2 rounded-lg hover:bg-green-700 transition-colors ml-4"
                       >
                         <CheckCircle className="w-4 h-4" />
                         Complete
@@ -852,9 +687,9 @@ const GoalTracker2026 = () => {
 
           {activeTab === 'deadlines' && (
             <div className="p-6">
-              <h3 className="text-lg font-semibold text-gray-900 mb-4">Next 30 Days</h3>
+              <h3 className="text-lg font-semibold text-gray-900 mb-4">Overdue and Next 30 Days</h3>
               {upcomingDeadlines.length === 0 ? (
-                <p className="text-gray-600">No upcoming deadlines in the next 30 days.</p>
+                <p className="text-gray-600">Nothing is overdue or due in the next 30 days.</p>
               ) : (
                 <div className="space-y-3">
                   {upcomingDeadlines.map((item, index) => (
@@ -873,7 +708,7 @@ const GoalTracker2026 = () => {
                       <div className="text-right">
                         <p className="text-sm font-medium text-gray-900">{item.dueDate}</p>
                         <p className={`text-sm ${item.daysUntil <= 7 ? 'text-red-600 font-medium' : 'text-gray-600'}`}>
-                          {item.daysUntil} {item.daysUntil === 1 ? 'day' : 'days'} left
+                          {formatDaysUntil(item.daysUntil)}
                         </p>
                       </div>
                     </div>
@@ -891,15 +726,17 @@ const GoalTracker2026 = () => {
             <li>• <strong>Add Tasks:</strong> Use "Add Task" in Detailed View to break down goals</li>
             <li>• <strong>Recurring Tasks:</strong> Set frequency and tasks auto-reset when completed</li>
             <li>• <strong>Track Progress:</strong> Update task status with dropdown menus</li>
+            <li>• <strong>Task Weights:</strong> Use "Weights" in Detailed View to choose how much each task counts. A recurring task earns part of its weight each time you complete it</li>
             <li>• <strong>Stay Alert:</strong> Check Recurring Tasks tab for overdue items</li>
           </ul>
         </div>
       </div>
 
-      {showGoalModal && <GoalModal />}
-      {showTaskModal && <TaskModal />}
+      {showGoalModal && <GoalModal goal={editingGoal} onSave={saveGoal} onClose={closeGoalModal} />}
+      {showTaskModal && <TaskModal task={editingTask} onSave={saveTask} onClose={closeTaskModal} />}
+      {weightsGoal && <WeightsModal goal={weightsGoal} onSave={saveWeights} onClose={() => setWeightsGoal(null)} />}
     </div>
   );
 };
 
-export default GoalTracker2026;
+export default App;
